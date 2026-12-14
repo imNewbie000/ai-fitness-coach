@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12232b">
+<title>AI Fitness Coach: ตรวจจับท่า Squat และนับครั้งด้วย AI</title>
+<meta name="description" content="AI Fitness Coach ระบบตรวจจับและวิเคราะห์ท่าทางการออกกำลังกายด้วยปัญญาประดิษฐ์ ใช้กล้องมือถือตรวจท่า Squat นับจำนวนครั้ง และให้คำแนะนำแบบ real-time โครงงาน ปวช.3 เทคโนโลยีธุรกิจดิจิทัล">
+<meta property="og:title" content="AI Fitness Coach: ตรวจท่า Squat ด้วย AI">
+<meta property="og:description" content="ใช้กล้องมือถือตรวจท่า Squat นับครั้ง และรับคำแนะนำทันที ประมวลผลในเครื่องของคุณ ไม่อัปโหลดวิดีโอ">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%8B%EF%B8%8F%3C/text%3E%3C/svg%3E">
+<style>
+  :root{--bg:#12232b;--panel:#1b3340;--text:#eef4f2;--mute:#9db4ba;--accent:#ffb703;--ok:#4cc9a0;--bad:#ff6b6b;
+    padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);box-sizing:border-box}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,"Noto Sans Thai","Leelawadee UI",Tahoma,sans-serif;line-height:1.5}
+  main{max-width:520px;margin:0 auto;padding:14px}
+  h1{font-size:1.25rem;margin:4px 0 2px}
+  .sub{color:var(--mute);font-size:.85rem;margin:0 0 12px}
+  .stage{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:3/4}
+  video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .mirror{transform:scaleX(-1)}
+  .hud{position:absolute;left:10px;right:10px;top:10px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+  .chip{background:rgba(18,35,43,.82);border-radius:10px;padding:6px 12px;font-size:.85rem}
+  .count{font-size:2.2rem;font-weight:700;line-height:1;color:var(--accent)}
+  .msg{position:absolute;left:10px;right:10px;bottom:10px;background:rgba(18,35,43,.88);border-radius:10px;padding:10px 12px;font-size:1rem;min-height:44px}
+  .msg.ok{border-left:5px solid var(--ok)} .msg.bad{border-left:5px solid var(--bad)}
+  .row{display:flex;gap:8px;margin:12px 0}
+  button{flex:1;font:inherit;font-weight:600;border:0;border-radius:12px;padding:13px;background:var(--accent);color:#1a1300;cursor:pointer}
+  button.alt{background:var(--panel);color:var(--text)}
+  button:disabled{opacity:.5}
+  select{flex:1;font:inherit;padding:11px;border-radius:12px;border:0;background:var(--panel);color:var(--text)}
+  button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+  .card{background:var(--panel);border-radius:14px;padding:12px 14px;margin:12px 0;font-size:.9rem}
+  .card h2{font-size:1rem;margin:0 0 6px}
+  ol{margin:6px 0 0;padding-left:20px;color:var(--mute)}
+  .hist div{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+  .note{color:var(--mute);font-size:.78rem}
+  #err{color:var(--bad);font-size:.9rem;margin:8px 0}
+</style>
+</head>
+<body>
+<main>
+  <h1>AI Fitness Coach: Squat</h1>
+  <p class="sub">ตรวจจับท่าและนับครั้งแบบ real-time ด้วยกล้องมือถือ</p>
+
+  <div class="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="canvas"></canvas>
+    <div class="hud">
+      <div class="chip"><div class="count" id="count">0</div>ครั้ง</div>
+      <div class="chip">มุมเข่า <b id="angle">–</b>° <span id="mode"></span></div>
+    </div>
+    <div class="msg" id="msg">กด "เริ่ม" แล้ววางมือถือให้เห็นตัวเต็มจากด้านข้าง</div>
+  </div>
+  <div id="err"></div>
+
+  <div class="row">
+    <select id="view" aria-label="มุมกล้อง"><option value="auto">มุมกล้อง: อัตโนมัติ</option><option value="side">ด้านข้าง</option><option value="front">ด้านหน้า</option></select>
+    <button id="relock" class="alt" disabled>ล็อกคนใหม่</button>
+  </div>
+  <div class="row">
+    <button id="start">เริ่ม</button>
+    <button id="flip" class="alt" disabled>สลับกล้อง</button>
+    <button id="stop" class="alt" disabled>จบและบันทึก</button>
+  </div>
+
+  <div class="card">
+    <h2>วิธีตั้งกล้อง</h2>
+    <ol>
+      <li>วางมือถือให้นิ่ง สูงประมาณเอว ห่างประมาณ 2–3 เมตร</li>
+      <li>ยืนหันข้างหรือหันหน้าเข้ากล้องก็ได้ แต่ต้องเห็นศีรษะถึงเท้าครบ</li>
+      <li>สวมเสื้อผ้าสีที่ต่างจากพื้นหลัง และใช้แสงสว่างพอ จะจับได้แม่นขึ้น</li>
+      <li>เริ่มด้วยการยืนตรงนิ่ง ๆ 1–2 วินาที ให้ระบบวัดความสูงขาก่อน</li>
+      <li>ใช้แสงสว่างพอ และใส่เสื้อผ้าไม่หลวมเกินไป</li>
+    </ol>
+  </div>
+
+  <div class="card hist">
+    <h2>ประวัติการออกกำลังกาย</h2>
+    <div id="hist"><span class="note">ยังไม่มีประวัติ</span></div>
+  </div>
+
+  <p class="note">ระบบนี้เป็นเครื่องมือช่วยแนะนำเบื้องต้นตามเกณฑ์ทั่วไป ไม่ใช่การประเมินทางการแพทย์ และไม่รับประกันความถูกต้องหรือความปลอดภัย 100% หากเจ็บหรือมีโรคประจำตัว ควรปรึกษาผู้เชี่ยวชาญ</p>
+</main>
+
+<script type="module">
+import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm";
+
+/* ===== 1) ค่าเกณฑ์ (ปรับจูนได้ที่นี่ที่เดียว) ===== */
+const CFG = {
+  downAngle: 110,   // มุมเข่าต่ำกว่านี้ = เริ่มย่อ
+  upAngle: 155,     // มุมเข่าสูงกว่านี้ = ยืนขึ้นแล้ว
+  goodDepth: {side:100, front:110}, // ย่อถึงมุมนี้หรือต่ำกว่า = ลึกพอ
+  maxLean: {side:55, front:15},     // ลำตัวเอนเกินนี้ (องศา) = เตือน
+  startDrop: 0.06,  // สะโพกต้องลดลง 6% ของความสูงขา ถึงถือว่าเริ่มย่อ
+  minDrop: 0.12,    // สะโพกต้องลดลงอย่างน้อย 12% ถึงนับเป็น 1 ครั้ง (กันการขยับแค่ขา)
+  maxAsym: 30,      // มุมเข่าสองข้างต่างกันเกินนี้ = เตือน (โหมดหน้า)
+  smooth: 0.4,      // 0-1 ยิ่งน้อยยิ่งนิ่ง แต่ตอบสนองช้าลง
+  minVis: 0.5,      // ความมั่นใจขั้นต่ำของจุดข้อต่อ
+  calibFrames: 25,  // จำนวนเฟรมที่ยืนนิ่งเพื่อวัดความสูงขา
+  maxJump: 0.25     // ผู้ใช้ที่ล็อกไว้ขยับได้ไม่เกินนี้ต่อเฟรม (สัดส่วนของภาพ) ไกลกว่านี้ถือว่าเป็นคนอื่น
+};
+const MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task";
+const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+
+/* ===== 2) ตัวแปรสถานะ ===== */
+const $ = id => document.getElementById(id);
+const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d");
+let landmarker, stream, running = false, facing = "user", lastTs = -1;
+let reps, goodReps, state, minAngle, maxDrop, maxLean, maxAsym;
+let sAngle, sDrop, baseLeg, calib, viewRatio, curView = "side", lastView = null;
+let lockC = null, lockS = null, lastSeen = 0;
+
+function resetSession(){
+  reps=0; goodReps=0; state="up"; minAngle=180; maxDrop=0; maxLean=0; maxAsym=0;
+  sAngle=null; sDrop=null; baseLeg=null; calib=0; viewRatio=null; lastView=null; lockC=null; lockS=null; lastSeen=0;
+  $("count").textContent=0;
+}
+
+/* ===== 3) คณิตศาสตร์ ===== */
+function angle2(a,b,c){ // มุมที่จุด b จากภาพ 2 มิติ
+  const v1={x:a.x-b.x,y:a.y-b.y}, v2={x:c.x-b.x,y:c.y-b.y};
+  const dot=v1.x*v2.x+v1.y*v2.y, m=Math.hypot(v1.x,v1.y)*Math.hypot(v2.x,v2.y);
+  if(!m) return null;
+  return Math.acos(Math.max(-1,Math.min(1,dot/m)))*180/Math.PI;
+}
+function angle3(a,b,c){ // มุมที่จุด b จากพิกัด 3 มิติ (ใช้ตอนหันหน้า)
+  const v1=[a.x-b.x,a.y-b.y,a.z-b.z], v2=[c.x-b.x,c.y-b.y,c.z-b.z];
+  const dot=v1[0]*v2[0]+v1[1]*v2[1]+v1[2]*v2[2];
+  const m=Math.hypot(...v1)*Math.hypot(...v2);
+  if(!m) return null;
+  return Math.acos(Math.max(-1,Math.min(1,dot/m)))*180/Math.PI;
+}
+const mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+const leanDeg=(top,bottom)=>Math.atan2(Math.abs(top.x-bottom.x),Math.abs(top.y-bottom.y))*180/Math.PI;
+const ema=(prev,v)=>prev===null?v:prev+CFG.smooth*(v-prev);
+
+/* ===== 4) เลือกโหมดมุมกล้อง และวัดค่าจากร่างกาย ===== */
+function chooseView(lm){
+  const mode=$("view").value;
+  if(mode!=="auto") return mode;
+  const torso=Math.hypot(mid(lm[11],lm[12]).x-mid(lm[23],lm[24]).x, mid(lm[11],lm[12]).y-mid(lm[23],lm[24]).y);
+  if(!torso) return curView;
+  const r=Math.hypot(lm[11].x-lm[12].x, lm[11].y-lm[12].y)/torso; // ไหล่กว้างเทียบลำตัว: หน้า≈0.8 ข้าง≈0.2
+  viewRatio=viewRatio===null?r:viewRatio+0.2*(r-viewRatio);
+  if(curView==="front") return viewRatio<0.4?"side":"front";
+  return viewRatio>0.55?"front":"side";
+}
+
+function pickSide(lm){
+  const vis=i=>lm[i].visibility??0;
+  const L=(vis(11)+vis(23)+vis(25)+vis(27))/4, R=(vis(12)+vis(24)+vis(26)+vis(28))/4;
+  return {i:L>=R?[11,23,25,27]:[12,24,26,28], vis:Math.max(L,R)};
+}
+
+function measure(lm,wl,view){
+  if(view==="side"){
+    const sd=pickSide(lm); if(sd.vis<CFG.minVis) return null;
+    const [s,h,k,a]=sd.i.map(i=>lm[i]);
+    const knee=angle2(h,k,a); if(knee===null) return null;
+    return {knee,legNow:a.y-h.y,lean:leanDeg(s,h),asym:0,chains:[sd.i]};
+  }
+  const need=[11,12,23,24,25,26,27,28];
+  if(!need.every(i=>(lm[i].visibility??0)>=CFG.minVis)) return null;
+  const src=wl&&wl.length?wl:lm;  // พิกัด 3 มิติถ้ามี ไม่งั้นใช้ 2 มิติ
+  const aL=angle3(src[23],src[25],src[27]), aR=angle3(src[24],src[26],src[28]);
+  if(aL===null||aR===null) return null;
+  return {
+    knee:Math.max(aL,aR),  // ต้องงอ "ทั้งสองข้าง" ถึงจะถือว่าย่อ
+    legNow:mid(lm[27],lm[28]).y-mid(lm[23],lm[24]).y,
+    lean:leanDeg(mid(lm[11],lm[12]),mid(lm[23],lm[24])),
+    asym:Math.abs(aL-aR),
+    chains:[[11,23,25,27],[12,24,26,28],[11,12],[23,24]]
+  };
+}
+
+/* ===== 5) ตรรกะนับ Squat + ประเมินท่า ===== */
+function say(text,kind){ const m=$("msg"); m.textContent=text; m.className="msg "+(kind||""); }
+
+function finishRep(){
+  if(maxDrop<CFG.minDrop){ say("ไม่นับ: สะโพกลดลงน้อยเกินไป ต้องย่อทั้งตัว ไม่ใช่แค่ขยับขา","bad"); return; }
+  reps++; $("count").textContent=reps;
+  const tips=[];
+  if(minAngle>CFG.goodDepth[curView]) tips.push("ย่อให้ลึกขึ้นอีกนิด");
+  if(maxLean>CFG.maxLean[curView]) tips.push(curView==="front"?"ลำตัวเอียงข้าง ให้ตัวตรง":"ยืดอกและอย่าโน้มลำตัวมากเกินไป");
+  if(curView==="front" && maxAsym>CFG.maxAsym) tips.push("ย่อสองขาให้เท่ากัน");
+  if(tips.length) say(`ครั้งที่ ${reps}: ${tips.join(" / ")}`,"bad");
+  else { goodReps++; say(`ครั้งที่ ${reps}: ท่าดี!`,"ok"); }
+}
+
+function updateSquat(m){
+  // ขั้นวัดตัว: ต้องยืนตรงนิ่งก่อน เพื่อเก็บความสูงขาตอนยืนเป็นค่าอ้างอิง
+  if(calib<CFG.calibFrames){
+    if(m.knee>CFG.upAngle){ calib++; baseLeg=baseLeg===null?m.legNow:baseLeg+0.2*(m.legNow-baseLeg); }
+    else calib=0;
+    say(`ยืนตรงนิ่ง ๆ ให้เห็นตัวเต็ม ระบบกำลังวัดตัว (${calib}/${CFG.calibFrames})`);
+    return;
+  }
+  sAngle=ema(sAngle,m.knee);
+  sDrop=ema(sDrop,1-m.legNow/baseLeg);   // 0 = ยืนปกติ, ยิ่งมากยิ่งสะโพกต่ำ
+  $("angle").textContent=Math.round(sAngle);
+
+  if(state==="up"){
+    if(sAngle>=CFG.upAngle && sDrop<0.04) baseLeg+=0.03*(m.legNow-baseLeg); // ปรับค่าอ้างอิงช้า ๆ ขณะยืน
+    if(sAngle<CFG.downAngle && sDrop>=CFG.startDrop){
+      state="down"; minAngle=sAngle; maxDrop=sDrop; maxLean=m.lean; maxAsym=m.asym;
+      say("กำลังย่อ... ค้างให้ลึกพอแล้วยืนขึ้น");
+    } else if(sAngle<CFG.downAngle){
+      say("ขยับแค่ขา ยังไม่นับ: ต้องย่อให้สะโพกลดลงด้วย","bad");
+    }
+  } else {
+    minAngle=Math.min(minAngle,sAngle); maxDrop=Math.max(maxDrop,sDrop);
+    maxLean=Math.max(maxLean,m.lean); maxAsym=Math.max(maxAsym,m.asym);
+    if(sAngle>CFG.upAngle){ state="up"; finishRep(); }
+  }
+}
+
+/* ===== 5.5) ล็อกเป้าหมาย: เลือกคนเดียว แล้วติดตามด้วยตำแหน่งและขนาดตัว ไม่กระโดดไปหาคนอื่น ===== */
+const BODY=[11,12,23,24,25,26,27,28];
+const bodyCenter=lm=>mid(mid(lm[11],lm[12]),mid(lm[23],lm[24]));
+const bodyScale=lm=>{const a=mid(lm[11],lm[12]),b=mid(lm[23],lm[24]);return Math.hypot(a.x-b.x,a.y-b.y);};
+const bodyVis=lm=>BODY.reduce((t,i)=>t+(lm[i].visibility??0),0)/BODY.length;
+function pickTarget(res){
+  const L=res.landmarks||[]; if(!L.length) return -1;
+  if(lockC===null){ // ยังไม่ล็อก: เลือกคนที่เห็นครบ ตัวใหญ่ และอยู่ใกล้กลางภาพที่สุด
+    let best=-1,bs=0;
+    L.forEach((lm,i)=>{
+      const v=bodyVis(lm); if(v<CFG.minVis) return;
+      const c=bodyCenter(lm);
+      const score=v+bodyScale(lm)*2+(1-Math.min(1,Math.abs(c.x-0.5)*2))*0.5;
+      if(score>bs){bs=score;best=i;}
+    });
+    if(best>=0){ lockC=bodyCenter(L[best]); lockS=bodyScale(L[best]); lastSeen=performance.now(); }
+    return best;
+  }
+  let best=-1,bd=CFG.maxJump; // ล็อกแล้ว: หาคนที่ใกล้ตำแหน่งเดิมและขนาดใกล้เคียงที่สุด
+  L.forEach((lm,i)=>{
+    const c=bodyCenter(lm), d=Math.hypot(c.x-lockC.x,c.y-lockC.y);
+    const ratio=lockS>0?bodyScale(lm)/lockS:1;
+    if(d<bd && ratio>0.5 && ratio<2){ bd=d; best=i; }
+  });
+  if(best>=0){
+    const c=bodyCenter(L[best]);
+    lockC={x:lockC.x+0.5*(c.x-lockC.x), y:lockC.y+0.5*(c.y-lockC.y)};
+    lockS=lockS+0.3*(bodyScale(L[best])-lockS); lastSeen=performance.now();
+  }
+  return best;
+}
+function relock(){ lockC=null; lockS=null; calib=0; baseLeg=null; state="up"; sAngle=null; sDrop=null; say("กำลังล็อกคนใหม่... ให้ผู้ใช้ยืนตรงกลางภาพ"); }
+
+/* ===== 6) วนอ่านเฟรม ===== */
+function draw(lm,chains){
+  canvas.width=video.videoWidth; canvas.height=video.videoHeight;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const P=i=>[lm[i].x*canvas.width,lm[i].y*canvas.height];
+  ctx.lineWidth=5; ctx.lineCap="round"; ctx.strokeStyle="#ffb703"; ctx.fillStyle="#4cc9a0";
+  chains.forEach(ch=>{
+    ctx.beginPath(); ch.forEach((i,n)=>{const [x,y]=P(i); n?ctx.lineTo(x,y):ctx.moveTo(x,y);}); ctx.stroke();
+    ch.forEach(i=>{const [x,y]=P(i); ctx.beginPath(); ctx.arc(x,y,7,0,7); ctx.fill();});
+  });
+}
+
+function loop(){
+  if(!running) return;
+  if(video.readyState>=2 && video.currentTime!==lastTs){
+    lastTs=video.currentTime;
+    try{
+      const res=landmarker.detectForVideo(video,performance.now());
+      const idx=pickTarget(res);
+      const lm=idx>=0?res.landmarks[idx]:null;
+      const wl=idx>=0&&res.worldLandmarks?res.worldLandmarks[idx]:null;
+      if(!lm){
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        if(!(res.landmarks&&res.landmarks.length)) say("ไม่พบร่างกาย: ถอยหลังให้เห็นตัวเต็ม");
+        else if(lockC!==null && performance.now()-lastSeen>800) say('ไม่พบผู้ใช้ที่ล็อกไว้ (มีคนอื่นในภาพ) ให้กลับมายืนที่เดิม หรือกด "ล็อกคนใหม่"',"bad");
+        else if(lockC===null) say("ยังไม่เห็นผู้ใช้ชัดเจน: ให้ยืนกลางภาพและเห็นตัวเต็ม");
+      }
+      else{
+        curView=chooseView(lm);
+        if(curView!==lastView){ lastView=curView; baseLeg=null; calib=0; state="up"; sAngle=null; sDrop=null; }
+        $("mode").textContent=curView==="front"?"· หน้า":"· ข้าง";
+        const m=measure(lm,wl,curView);
+        if(!m){ say(curView==="front"?"เห็นข้อต่อไม่ครบ: ให้เห็นตั้งแต่ไหล่ถึงเท้าทั้งสองข้าง":"เห็นข้อต่อไม่ชัด: ปรับแสงหรือหันข้างให้กล้อง"); }
+        else{ draw(lm,m.chains); updateSquat(m); }
+      }
+    }catch(e){ console.error(e); $("err").textContent="เกิดข้อผิดพลาดระหว่างตรวจจับ: "+e.message; }
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ===== 7) กล้อง ===== */
+async function openCamera(){
+  if(stream) stream.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:720},height:{ideal:960}},audio:false});
+  video.srcObject=stream; await video.play();
+  const mirror=facing==="user";
+  video.classList.toggle("mirror",mirror); canvas.classList.toggle("mirror",mirror);
+}
+
+/* ===== 8) ประวัติ (เก็บในเครื่องด้วย localStorage) ===== */
+function loadHist(){ try{ return JSON.parse(localStorage.getItem("afc_hist")||"[]"); }catch{ return []; } }
+function saveHist(item){ try{ const h=loadHist(); h.unshift(item); localStorage.setItem("afc_hist",JSON.stringify(h.slice(0,30))); }catch(e){ $("err").textContent="บันทึกประวัติไม่สำเร็จ"; } renderHist(); }
+function renderHist(){
+  const h=loadHist(); if(!h.length) return;
+  $("hist").innerHTML=h.map(i=>`<div><span>${i.date}</span><span>${i.reps} ครั้ง (ท่าดี ${i.good})</span></div>`).join("");
+}
+
+/* ===== 9) ปุ่ม ===== */
+$("start").onclick=async()=>{
+  $("err").textContent=""; $("start").disabled=true; say("กำลังโหลดโมเดล...");
+  try{
+    if(!landmarker){
+      const files=await FilesetResolver.forVisionTasks(WASM);
+      landmarker=await PoseLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:MODEL,delegate:"GPU"},runningMode:"VIDEO",numPoses:3,minPoseDetectionConfidence:0.4,minPosePresenceConfidence:0.4,minTrackingConfidence:0.4});
+    }
+    await openCamera(); resetSession(); running=true;
+    $("flip").disabled=false; $("stop").disabled=false; $("relock").disabled=false; say("พร้อมแล้ว เริ่มทำ Squat ได้เลย"); loop();
+  }catch(e){
+    $("start").disabled=false; say("เริ่มไม่สำเร็จ");
+    $("err").textContent=(e.name==="NotAllowedError")?"ไม่ได้รับอนุญาตใช้กล้อง: เปิดสิทธิ์กล้องในเบราว์เซอร์แล้วลองใหม่":"เกิดข้อผิดพลาด: "+e.message+" (ต้องเปิดผ่าน https และต่ออินเทอร์เน็ตตอนโหลดโมเดล)";
+  }
+};
+$("flip").onclick=async()=>{ facing=facing==="user"?"environment":"user"; try{ await openCamera(); }catch(e){ $("err").textContent="สลับกล้องไม่สำเร็จ: "+e.message; } };
+$("stop").onclick=()=>{
+  running=false; if(stream) stream.getTracks().forEach(t=>t.stop());
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(reps>0) saveHist({date:new Date().toLocaleString("th-TH",{dateStyle:"short",timeStyle:"short"}),reps,good:goodReps});
+  say(reps>0?`จบแล้ว: ${reps} ครั้ง ท่าดี ${goodReps} ครั้ง (บันทึกแล้ว)`:"จบแล้ว (ยังไม่มีการนับ จึงไม่บันทึก)");
+  $("start").disabled=false; $("flip").disabled=true; $("stop").disabled=true; $("relock").disabled=true;
+};
+$("relock").onclick=relock;
+resetSession(); renderHist();
+</script>
+</body>
+</html>
